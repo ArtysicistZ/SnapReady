@@ -14,13 +14,10 @@ PORTRAIT_MODEL = "image_segmenter/selfie_multiclass_256x256/float32/1/selfie_mul
 
 PHOTO_SIZE = 600         # 2 x 2 inches at 300 dpi
 HEAD_HEIGHT = 0.54       # leave room above the hair; target head height 50-69%
-MAX_HEAD_HEIGHT = 0.69   # largest estimated head fraction for a tighter upload crop
 EYES_FROM_TOP = 0.44     # eye line 56% from the bottom
 CROWN_FACTOR = 1.22      # chin-to-crown / chin-to-forehead-landmark (the landmark is below the hair)
 HIGH_RES_SIZE = 1200     # render large source images before area downsampling
 MATTE_SIGMA = 1.5        # edge smoothing, in pixels of the final photo
-TIGHT_UPLOAD_MESSAGE = ("This photo is too tightly cropped. Upload a wider original "
-                        "with more room around your head and shoulders.")
 
 
 class Finisher:
@@ -41,7 +38,7 @@ class Finisher:
         )
         return vision.ImageSegmenter.create_from_options(options)
 
-    def __call__(self, bgr, points, *, fit_upload=False):
+    def __call__(self, bgr, points):
         """Photo and its face landmarks -> PHOTO_SIZE x PHOTO_SIZE passport photo."""
         # Crop the full-resolution source before segmentation. Keep extra resolution when
         # the camera provides it, then downsample with an area filter.
@@ -53,18 +50,6 @@ class Finisher:
         head_px = CROWN_FACTOR * np.linalg.norm(points[CHIN] - points[FOREHEAD])
         source_crop = head_px / HEAD_HEIGHT
         height, width = bgr.shape[:2]
-        if fit_upload:
-            # A portrait upload can fit a tighter square than the live camera
-            # target. Keep the eye line fixed and use only pixels in the file.
-            corners_per_pixel = np.array([[[-0.5, -EYES_FROM_TOP], [0.5, -EYES_FROM_TOP],
-                                           [-0.5, 1 - EYES_FROM_TOP], [0.5, 1 - EYES_FROM_TOP]]])
-            unrotate = cv2.getRotationMatrix2D((0, 0), -angle, 1)
-            offsets = cv2.transform(corners_per_pixel, unrotate)[0]
-            to_near_edges = (eyes_center - 0.5) / -offsets.min(axis=0)
-            to_far_edges = (np.array([width - 1, height - 1]) - eyes_center) / offsets.max(axis=0)
-            source_crop = min(source_crop, to_near_edges.min(), to_far_edges.min())
-            if source_crop < head_px / MAX_HEAD_HEIGHT:
-                raise ValueError(TIGHT_UPLOAD_MESSAGE)
         work_size = HIGH_RES_SIZE if source_crop > HIGH_RES_SIZE else PHOTO_SIZE
         scale = work_size / source_crop
 
@@ -75,8 +60,6 @@ class Finisher:
                              [0, work_size], [work_size, work_size]]], np.float32)
         source_corners = cv2.transform(corners, cv2.invertAffineTransform(transform))[0]
         if (source_corners.min(axis=0) < 0).any() or (source_corners.max(axis=0) > [width, height]).any():
-            if fit_upload:
-                raise ValueError(TIGHT_UPLOAD_MESSAGE)
             raise ValueError("Move back to fit your head and shoulders")
 
         photo = cv2.warpAffine(bgr, transform, (work_size, work_size),
