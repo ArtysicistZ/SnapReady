@@ -1,8 +1,12 @@
 """Module 1 - Check: measure the face in one video frame."""
 
 import os
+import shutil
+import ssl
+import tempfile
 import urllib.request
 
+import certifi
 import cv2
 import mediapipe as mp
 import numpy as np
@@ -36,13 +40,23 @@ FACE_WIDTH = 112   # sharpness is measured on the face at this width (about the 
                    # so its fitted limit holds at any distance from the camera
 
 
-def download_model(path):
+def download_model(path, timeout=15):
     """Return a local copy of a MediaPipe model, downloading it on first use."""
     folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models")
     local_path = os.path.join(folder, os.path.basename(path))
     if not os.path.exists(local_path):
         os.makedirs(folder, exist_ok=True)
-        urllib.request.urlretrieve(MODEL_URL + path, local_path)
+        tls = ssl.create_default_context()
+        tls.load_verify_locations(cafile=certifi.where())
+        with tempfile.TemporaryDirectory(dir=folder) as staging:
+            temporary_path = os.path.join(staging, os.path.basename(path))
+            with urllib.request.urlopen(MODEL_URL + path, timeout=timeout, context=tls) as response:
+                with open(temporary_path, "wb") as output:
+                    shutil.copyfileobj(response, output)
+                    size = response.getheader("Content-Length")
+                    if size is not None and output.tell() != int(size):
+                        raise OSError("Incomplete model download")
+            os.replace(temporary_path, local_path)
     return local_path
 
 
@@ -124,10 +138,25 @@ class Checker:
             "head_nod": nod,
             "head_tilt": np.degrees(np.arctan2(level_lines[:, 1], level_lines[:, 0])).mean(),
             "eye_closure": max(blendshapes["eyeBlinkLeft"], blendshapes["eyeBlinkRight"]),
+            "gaze_x": horizontal_gaze(points),
             "brightness": np.percentile(gray[face_mask], 90),   # lit skin, not beard or brows
             "shadow_ratio": max(left_light, right_light) / min(left_light, right_light),
             "sharpness": 1 - edge_strength(reblurred) / edge_strength(face),
         }
+
+
+def horizontal_gaze(points):
+    """Average signed iris displacement as a fraction of each eye's width."""
+    offsets = []
+    for eye, iris in ((LEFT_EYE, LEFT_IRIS), (RIGHT_EYE, RIGHT_IRIS)):
+        left, right = points[list(eye)]
+        axis = right - left
+        span_squared = axis @ axis
+        if span_squared <= 0:
+            return np.nan
+        iris_center = points[iris].mean(axis=0)
+        offsets.append((iris_center - (left + right) / 2) @ axis / span_squared)
+    return float(np.mean(offsets))
 
 
 def edge_strength(gray):
