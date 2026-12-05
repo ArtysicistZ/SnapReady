@@ -1,4 +1,5 @@
 opencv-python<5   # OpenCV 5 dropped the Haar cascades used by the baseline
+certifi          # TLS certificates for model downloads
 mediapipe
 numpy
 gradio            # demo app
