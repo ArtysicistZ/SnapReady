@@ -10,7 +10,7 @@ photo against a real plain white or off-white background and submit the unedited
 | `check.py` | Module 1: MediaPipe face landmarks -> measurements (position, head angles, eyes, light, sharpness, distance) |
 | `guide.py` | Module 2: rules -> pass/fail -> one instruction -> automatic capture |
 | `finish.py` | Module 3: frame the face, preserve a plain backdrop or make an edited white-background preview |
-| `app.py` | Browser demo: live webcam coaching, or check an uploaded photo |
+| `app.py` | Browser demo: live webcam coaching, capture, and downloads |
 | `benchmark.py` | Baseline vs v1 on public data; fits the rule limits in `config.json` |
 | `config.json` | The rules, e.g. `"head_turn": {"max_abs": 19}` = head turned at most 19 degrees |
 
