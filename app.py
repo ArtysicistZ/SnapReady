@@ -1,6 +1,5 @@
 """SnapReady demo in the browser: live webcam coaching, or check an uploaded photo.
-
-    python app.py      # open the printed link and allow the camera
+    python app.py
 """
 
 import base64

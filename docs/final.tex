@@ -1,0 +1,185 @@
+% !LW recipe=LaTeXmk
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usetikzlibrary{positioning}
+\usepackage{microtype}
+\usepackage[compact]{titlesec}
+\usepackage[hidelinks]{hyperref}
+\setlength{\textfloatsep}{8pt plus 2pt}
+\setlength{\intextsep}{8pt plus 2pt}
+\setlength{\abovecaptionskip}{4pt}
+
+\title{SnapReady: A Webcam Coach for Passport Photos\\[0.2em] \large CIS 5810 Final Project Report (Option 1)}
+\author{\normalsize Group 37\\[0.2em]
+\normalsize
+\begin{tabular}{ccc}
+Susan Xiong & Kai Wang & Yincheng Zhou \\
+\small\texttt{xiongs@sas.upenn.edu} & \small\texttt{kai6@sas.upenn.edu} & \small\texttt{yzhou29@engineering.upenn.edu}
+\end{tabular}}
+\date{}
+
+\usepackage{float}
+\begin{document}
+\maketitle
+\vspace{-2.5em}
+
+\paragraph{Summary} Our SnapReady project can help users take valid US passport photos with a laptop webcam. It runs in the browser, measures the face in every frame, tells the user the one thing to fix, and takes the photo by itself multiple times once every rule has passed for 1.2 seconds. The user gets their cropped profile pictures from the frames taken by the webcam, and then the best one is chosen. Finally, it will blend into a white background $600 \times 600$. On our benchmark, SnapReady beats a Viola-Jones baseline model on all seven checks. After the midterm, we made three major improvements based on user feedback. First, we made the 1.2-second automatic capture requirement consistent across devices and added gaze detection feature, making the angle of looking one of the major qualifications. Second, we improved background segmentation, reducing the error around hair boundaries by approximately $50\%$ compared to the previous version. Finally, we separated the processed preview from the original camera image so that users could submit their original unedited photo.
+
+\section{Problem definition and audience}
+
+A US passport photo must meet many rules that most people do not know~\cite{state}. The head must fill 50 to 69\% of the photo height, the person must face the camera and look into the lens with both eyes open, the light must be even with no shadow on the face, the background must be plain white or off-white, and the photo must not be digitally altered. Photos that break a rule are rejected, which costs the applicant weeks either by waiting or by reprocessing. Our audience is anyone who needs a passport or visa photo and would rather take it at home with the laptop they already have. We count SnapReady as successful when a first-time user gets a photo that meets every rule in one short session, without having to learn the rules themselves.
+
+\section{Solution and pipeline}
+
+SnapReady has three modules that run on every webcam frame until a photo is taken (Fig.~\ref{fig:pipeline}). Each frame goes through MediaPipe's Face Landmarker~\cite{mediapipe}, which gives 478 face landmarks, blink scores and head pose. \textbf{Check} turns these into 12 measurements: distance from the iris size (pinhole model), face size, eye position, head turn, nod and tilt, eye closure, gaze, brightness, side shadow and sharpness. \textbf{Guide} compares each measurement to a limit and shows only the first failing rule, in a fixed order so big moves come before small ones. When every rule has passed for 1.2 seconds it keeps the sharpest frame of that hold. In the final processing stage, we apply a similarity transform to align the eyes horizontally and place them at the appropriate height. The final step ends with replacing the background with a professional plain white background while preserving smooth boundaries around the person.
+
+To determine the thresholds for most of our photo quality checks, we divide our benchmark dataset into two halves. We use the first half to find the optimal thresholds through grid search and the second half to evaluate their performance using balanced accuracy. This metric averages the proportion of invalid photos correctly rejected and the proportion of valid photos correctly accepted. The thresholds for distance, face size, and the two real-time checks introduced in Iteration 4 are manually selected.
+
+\begin{figure}[h]
+\centering
+\footnotesize
+\begin{tikzpicture}[box/.style={draw, align=center, minimum height=2.6em, inner sep=4pt}, node distance=0.6cm]
+\node[box] (cam) {Webcam\\frame};
+\node[box, right=of cam] (check) {Check\\12 measurements};
+\node[box, right=of check] (guide) {Guide\\one instruction, 1.2 s hold};
+\node[box, right=of guide] (finish) {Finish\\unedited photo + preview};
+\draw[->] (cam) -- (check);
+\draw[->] (check) -- (guide);
+\draw[->] (guide) -- (finish);
+\draw[->] (guide.south) -- ++(0,-0.45) -| node[pos=0.25, below] {user adjusts} (cam.south);
+\end{tikzpicture}
+\caption{The SnapReady pipeline.}
+\label{fig:pipeline}
+\end{figure}
+
+\section{Baseline results}
+\label{sec:baseline}
+
+Our baseline uses Viola-Jones Haar cascades~\cite{viola2001} to detect the face and eyes, while measuring whole-image brightness and sharpness. To ensure a fair comparison, we use the same threshold calibration and evaluation procedures for both the baseline and our proposed approach. This allows us to evaluate the effectiveness of our newly proposed methods. The benchmark damages funneled LFW photos~\cite{lfw,funnel} on purpose (shift, blur, exposure, side shadow, tilt) and adds photos of different head poses from Pointing'04 dataset to evaluate head pose detections~\cite{pointing04} and photos with open and closed eyes to evaluate eye openness detections~\cite{eyesdata}. Table~\ref{tab:results} gives the results.
+
+\begin{table}[h]
+\centering
+\footnotesize
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+ & Centered & Sharp & Exposure & Even light & Head level & Facing & Eyes open \\
+\midrule
+Baseline (Viola-Jones) & 97.4 & 91.5 & 87.1 & 92.0 & 75.8 & 78.8 & 79.9 \\
+SnapReady              & \textbf{98.2} & \textbf{92.4} & \textbf{97.0} & \textbf{94.8} & \textbf{89.5} & \textbf{90.5} & \textbf{97.2} \\
+\bottomrule
+\end{tabular}
+\caption{Balanced accuracy (\%) on the test half of the benchmark. 50\% is guessing.}
+\label{tab:results}
+\end{table}
+
+The baseline performs well in detecting issues related to face centering, sharpness, and lighting uniformity. However, it performs poorly on tasks that require more detailed facial information. Since the baseline does not directly estimate head yaw or pitch, it can only detect large head rotations when the face gets completely off the screen. Similarly, it uses eye bounding boxes rather than facial landmarks, making it less accurate in detecting head tilt and closed eyes. It also results in worse exposure detection because it averages the brightness of the entire image rather than having a clear focus on the facial regions.
+
+Another limitation of our benchmark is that it only evaluates individual images. Therefore, it cannot evaluate the real-time capture experience, whether the user is looking directly at the camera, or the quality of the final processed image. We address these limitations in the following three iterations.
+
+\section{Development iterations and results}
+
+\paragraph{Up to the midterm} In Iteration 1, we developed SnapReady into a web application
+using Gradio~\cite{gradio}, allowing users to receive real-time feedback from their cameras. In Iteration 2, we improved our benchmark by aligning the facial images and correcting uneven lighting, ensuring that the original images could serve as valid reference photos before introducing artificial defects. In Iteration 3, we refined our measurement methods to focus on the relevant facial regions. For example, we detect uneven
+lighting by comparing the brightness of corresponding regions on both cheeks, and estimate image sharpness by measuring how much the image changes after applying additional blur.~\cite{crete2007}. Together they give Table~\ref{tab:results}.
+
+\paragraph{After the midterm} We had people use the web app and collected their feedback. It set parameters such as the 1.2 second hold and shaped the interface. Each iteration below starts from the version the previous one left and ends with a measured result.
+
+\subsection{Iteration 4: capture that works the same on every device}
+
+At the midterm a photo was taken after 20 frames in a row where every rule passed. The browser sends frames at whatever rate the laptop manages, so this hold was short on a fast machine and long on a slow one. We now count time instead: every rule must pass for 1.2 seconds and for at least 6 frames, and a gap of more than 0.75 seconds between frames restarts the hold, so a frozen stream cannot count as holding still. Feedback also changed the interface. The table always lists every rule with its value, its allowed range and a waiting, pass or fail state, a status line shows the current instruction or the hold progress, and the result has two download buttons, one for the unedited camera frame and one for the edited preview.
+
+We also added two rules that only apply to the live camera. \textbf{Gaze} projects the center of each iris onto the line between the corners of that eye and divides by the eye width, then averages both eyes for a normalized measurement. A person who looks at the screen instead of the lens keeps the head still but moves the irises sideways, which fails the gaze test. The limit is 10\% of the eye width. \textbf{Head turn} is tightened to $8^\circ$ in live use, with the single instruction ``Face the camera straight on''.
+
+\begin{table}[h]
+\centering
+\footnotesize
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Frames per second & 3 & 5 & 10 & 15 & 30 \\
+\midrule
+Midterm: 20 passing frames & 6.33 s & 3.80 s & 1.90 s & 1.27 s & 0.63 s \\
+Final: 1.2 s and at least 6 frames & 1.67 s & 1.20 s & 1.20 s & 1.20 s & 1.20 s \\
+\bottomrule
+\end{tabular}
+\caption{Time from the first frame where every rule passes to capture, for a stream of passing frames.}
+\label{tab:capture}
+\end{table}
+
+\textbf{Result.} We fed both versions of Guide the same stream of passing frames at different frame rates (Table~\ref{tab:capture}). The midterm hold varied tenfold, from 0.63 to 6.33 seconds. The final hold takes 1.2 seconds at every rate from 5 frames per second up, and only slows down below that because it needs 6 frames. A stall of one second in the middle of a hold restarts it, as intended. In our recorded live session (Fig.~\ref{fig:live}) the stream ran at about 10 frames per second, the status went from ``Hold still 0\%'' to ``Captured'' in 1.5 seconds including display delay, and gaze measured 0.03 to 0.04, well inside its limit while the user looked at the lens.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figures/live.png}
+\caption{Frames from a recorded live session. Middle: the user is too close, three rules fail and the instruction reads ``Step back''. Left: every rule passes and the hold runs. Right: the photo is taken 1.5 seconds later and the preview appears.}
+\label{fig:live}
+\end{figure}
+
+\subsection{Iteration 5: a clean hair edge}
+
+At the midterm the weakest part of the output was the edge around the hair because a few strands of hair can be treated by the model as an extension of facial landmarks, such that it will include extra background content, which created large areas of flawed blending. Finish thresholded the Selfie Segmenter at 0.5, kept the region that touches the face, and blended the photo onto white with a Laplacian pyramid. A hard threshold throws away exactly the in between values that describe thin hair, and blending a hard mask at coarse pyramid levels spreads the old background into a band around the head. We now use the Selfie Multiclass model, which gives a probability for background, hair, body skin, face skin, clothes and accessories at every pixel. One minus the background probability is the chance that a pixel belongs to the person, hair included. We keep only the region connected to the face, turn the probability into opacity with a linear ramp, smooth the edge with a small Gaussian, and mix the photo with white by that opacity. Intuitively, a pixel that is half hair and half wall now becomes half hair and half white, instead of all wall or all white.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Mean error in gray levels & Whole photo & Edge band & Halo outside the person \\
+\midrule
+Midterm: hard mask and pyramid & 3.40 & 20.5 & 15.9 \\
+Final: soft matte & \textbf{2.66} & \textbf{11.3} & \textbf{4.8} \\
+\bottomrule
+\end{tabular}
+\caption{Error against the true composite on 52 P3M portraits. The edge band lies within 7 pixels of the true boundary. The halo is how far the pixels just outside the person are from white.}
+\label{tab:matte}
+\end{table}
+
+\textbf{Result.} To score this we need the true answer, so we used P3M-500-NP~\cite{p3m}, which contains 500 portraits with ground-truth alpha mattes. We select 52 portraits for which face detection is successful and the required passport photo crop fits within the original image. For each selected portrait, we generate a reference image with a white background using its ground-truth alpha matte. We then apply both the midterm and final versions of our background replacement algorithm to the same cropped image and compare their outputs against the reference image. As shown in Table 3, our improved method reduces the mean error around the boundaries by approximately 45\% and the mean halo error by approximately 70\%. The median halo error also decreases from 10.5 to 0.8 gray levels, indicating that significantly less of the original background remains around the person. Furthermore, the improved method achieves lower edge error on 50 out of the 52 evaluated portraits. Figure 3 illustrates how our new approach better preserves fine strands of hair while reducing unwanted background content around the head.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.92\linewidth]{figures/matte.png}
+\caption{Hair edges on two P3M portraits. (b) is the photo on white with its true matte. (c) The midterm hard mask leaves a tinted halo and background around the hair. (d) The soft matte follows the true edge.}
+\label{fig:matte}
+\end{figure}
+
+\subsection{Iteration 6: an output that follows the rules}
+
+While checking the official requirements we found that a passport photo must not be digitally altered~\cite{state}. Replacing the background is an edit, so the white preview cannot be the photo that the user submits. Finish now changes the output in three ways. The main download is the unedited camera frame, and the white version is labeled as a preview. If the sides of the upper photo are already light, even and close to gray, the backdrop counts as plain and the pixels are left untouched, which also keeps the natural hair edge. Live frames are cropped at up to $1200 \times 1200$ and then reduced with area averaging, so detail from a high resolution camera survives.
+
+\textbf{Result.} To evaluate our background quality check, we again use the P3M dataset, including all 265 portraits in which a face is successfully detected. Using the ground-truth alpha mattes, we replace the original backgrounds with plain, light-colored backgrounds to create reference images. Our background quality check correctly identifies 66\% of these images as having a suitable background, allowing them to remain unchanged and preserving the natural details around the hair boundaries. Meanwhile, only 8\% of the images with their original backgrounds are incorrectly classified as having a plain background. When the system does not identify the background as suitable, it applies the soft matte approach introduced in Iteration 5 to generate the processed preview. Since the original camera frame remains unchanged and is provided separately for official submission, unnecessary background replacement only affects the preview rather than the downloadable passport photo.
+
+\section{Timeline, milestones and member duties}
+
+The proposal (10/9) set up the pipeline, the baseline and the first benchmark. The midterm (11/20) delivered the live interface, the rebuilt benchmark and the stronger measurements. Between the midterm and the code freeze on 12/5 we collected feedback on the web app and ran Iterations 4 to 6, recorded a live session with scripted mistakes for Fig.~\ref{fig:live} and the demo video, and presented at Demo Day on 12/6. Of the midterm milestones, the hair edge fix and the live test session were done. The user study was run as informal feedback rather than as the timed comparison with a normal camera app that we had planned. Yincheng Zhou: Check, benchmark and limit fitting. Susan Xiong: Guide, the live interface and the user study. Kai Wang: Finish and the webcam test session.
+
+\section{Future work}
+
+The most useful next step is the timed user study we planned, comparing the time to a valid photo with SnapReady and with a normal camera app. The limits are fitted on damaged web photos, so fitting them on a labeled set of webcam frames would make them match real use better, and the gaze limit in particular is set by hand. We would also add the rules we do not check yet, such as glasses, a neutral expression and the color of the backdrop, and package the app to run on a phone, where most people take such photos.
+
+\section{Lessons learned}
+
+One of the biggest things we learned from this project is that improving a system does not always require a better model. During the midterm, we saw a significant improvement in accuracy simply by improving the quality of our benchmark data. After the midterm, we discovered some of the most important issues, such as inconsistent capture times across devices and the restrictions on digitally editing passport photos, through user feedback and reviewing the official requirements rather than through our benchmark. This made us realize that thorough exploration could reflect the problems that users actually encounter. We also learned the importance of having ground-truth data. For example, using the alpha mattes from the P3M dataset allowed us to quantitatively evaluate our background replacement algorithm instead of relying only on visual comparisons. Finally, our improvements around hair boundaries showed that preserving information from the model's output, rather than converting it into a binary mask, can make a significant difference in the final result.
+
+\paragraph{Credits and AI use} MediaPipe Face Landmarker, Selfie Segmenter and Selfie Multiclass (Apache 2.0), OpenCV Haar cascades and Gradio; we train nothing. Code: \url{https://github.com/ArtysicistZ/SnapReady}. We used Claude Code (Anthropic) to assist brainstorming, debug the code, run evaluations and draft this report.
+
+{\footnotesize
+\begin{thebibliography}{9}
+\setlength{\itemsep}{0pt}
+\bibitem{state} U.S. Department of State. Photo requirements for U.S. passports. travel.state.gov, 2026.
+\bibitem{mediapipe} Y. Kartynnik et al. Real-time facial surface geometry from monocular video on mobile GPUs. CVPRW 2019.
+\bibitem{viola2001} P. Viola, M. Jones. Rapid object detection using a boosted cascade of simple features. CVPR 2001.
+\bibitem{lfw} G. Huang et al. Labeled Faces in the Wild. UMass Tech. Report 07-49, 2007.
+\bibitem{funnel} G. Huang, V. Jain, E. Learned-Miller. Unsupervised joint alignment of complex images. ICCV 2007.
+\bibitem{pointing04} N. Gourier et al. Estimating face orientation from robust detection of salient facial features. ICPRW 2004.
+\bibitem{eyesdata} M. Mlodawski. closed-open-eyes. huggingface.co/datasets/MichalMlodawski/closed-open-eyes.
+\bibitem{gradio} A. Abid et al. Gradio: hassle-free sharing and testing of ML models in the wild. arXiv:1906.02569, 2019.
+\bibitem{crete2007} F. Cr\'ete-Roffet et al. The blur effect: a new no-reference perceptual blur metric. SPIE 2007.
+\bibitem{p3m} J. Li et al. Privacy-preserving portrait matting. ACM Multimedia 2021.
+\end{thebibliography}}
+
+\end{document}
